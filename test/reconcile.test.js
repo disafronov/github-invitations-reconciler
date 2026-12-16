@@ -346,7 +346,7 @@ test("an unexpected listing redacts a token before truncating its diagnostic", a
   const token = "secret-token-value";
   const s = setup({
     token,
-    listOddShape: { unexpected: "x".repeat(178) + token + "y".repeat(50) },
+    listOddShape: { unexpected: "x".repeat(174) + token + "y".repeat(50) },
     redact: (text) => redact(text, token)
   });
   const result = await s.reconciler.pass();
