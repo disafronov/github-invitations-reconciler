@@ -1,0 +1,4 @@
+# Keep the build context minimal: only what the runtime image carries.
+*
+!package.json
+!src/
