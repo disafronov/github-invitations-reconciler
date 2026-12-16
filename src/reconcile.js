@@ -81,6 +81,7 @@ function trustedLogin(list, login) {
  * @param {string[]} options.allowedLogins trusted inviters and repository owners
  * @param {Function} [options.now] clock in milliseconds (tests inject one)
  * @param {object} [options.log] logger with info, warn and error
+ * @param {Function} [options.redact] removes the token from a diagnostic
  * @returns {{pass: Function, snapshot: Function}}
  */
 function createReconciler(options) {
@@ -90,6 +91,12 @@ function createReconciler(options) {
   const allowedLogins = Array.isArray(opts.allowedLogins) ? opts.allowedLogins : [];
   const now = typeof opts.now === "function" ? opts.now : Date.now;
   const log = opts.log || console;
+  // Diagnostics can quote an HTTP response; the token is removed before any
+  // of them is stored or logged.
+  const redactText =
+    typeof opts.redact === "function"
+      ? opts.redact
+      : (text) => String(text === undefined || text === null ? "" : text);
   // Tracking carried from one pass to the next, keyed by invitation id:
   // { attempts, state?: "accepted"|"gone", at?, lastError?, nextAttemptAt? }.
   let tracked = {};
@@ -106,14 +113,17 @@ function createReconciler(options) {
     try {
       identity = await client.getAuthenticatedUser();
     } catch (err) {
-      outcome.invitationsError = messageOf(err);
+      outcome.invitationsError = redactText(messageOf(err));
       log.error("identity check failed: " + outcome.invitationsError);
       return outcome;
     }
     const actualLogin = String((identity && identity.login) || "");
     if (!login || actualLogin.toLowerCase() !== login.toLowerCase()) {
       outcome.invitationsError =
-        "token identity " + (actualLogin || "<unknown>") + " does not match GITHUB_INVITE_LOGIN " + (login || "<unset>");
+        "token identity " +
+        redactText(actualLogin || "<unknown>") +
+        " does not match GITHUB_INVITE_LOGIN " +
+        (login || "<unset>");
       log.error(outcome.invitationsError);
       return outcome;
     }
@@ -130,7 +140,7 @@ function createReconciler(options) {
       }
     } catch (err) {
       // Keep the previous tracking; the next pass retries.
-      outcome.invitationsError = messageOf(err);
+      outcome.invitationsError = redactText(messageOf(err));
       log.error("list invitations failed: " + outcome.invitationsError);
       return outcome;
     }
@@ -183,7 +193,7 @@ function createReconciler(options) {
         next[id] = { attempts: attempts + 1, state: "accepted", at: new Date(now()).toISOString() };
         log.info("invitation accepted " + id);
       } catch (err) {
-        const message = messageOf(err);
+        const message = redactText(messageOf(err));
         log.error("invitation " + id + " failed: " + message);
         // The item is retried with backoff, so a single failure is normal; a
         // repeated one is reported once per message.

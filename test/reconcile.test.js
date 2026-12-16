@@ -8,7 +8,7 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 
-const { createClient } = require("../src/github");
+const { createClient, redact } = require("../src/github");
 const {
   createReconciler,
   invitationItems,
@@ -49,7 +49,8 @@ function setup(options) {
     login: opts.expectedLogin || "bot",
     allowedLogins: opts.allowedLogins || ["disafronov"],
     log,
-    now: () => clock.time
+    now: () => clock.time,
+    redact: opts.redact
   });
   return { transport, reconciler, logs, clock };
 }
@@ -307,6 +308,31 @@ test("credentials are never logged", async () => {
   const s = setup({ token, invitations: [], listError: "boom" });
   const result = await s.reconciler.pass();
   for (const entry of s.logs) assert.ok(!entry.message.includes(token), entry.message);
+  assert.ok(!result.invitationsError.includes(token));
+});
+
+test("a token echoed in the identity response is redacted", async () => {
+  const token = "secret-token-value";
+  const s = setup({
+    token,
+    login: token,
+    expectedLogin: "bot",
+    redact: (text) => redact(text, token)
+  });
+  const result = await s.reconciler.pass();
+  assert.ok(!result.invitationsError.includes(token));
+  assert.match(result.invitationsError, /<redacted>/);
+});
+
+test("a token echoed in an odd listing response is redacted", async () => {
+  const token = "secret-token-value";
+  const s = setup({
+    token,
+    listOddShape: { unexpected: token },
+    redact: (text) => redact(text, token)
+  });
+  const result = await s.reconciler.pass();
+  assert.match(result.invitationsError, /unexpected invitation response/);
   assert.ok(!result.invitationsError.includes(token));
 });
 

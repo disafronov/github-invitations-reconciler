@@ -8,6 +8,9 @@
 const API_BASE_URL = "https://api.github.com";
 const API_VERSION = "2022-11-28";
 const USER_AGENT = "github-invitations-reconciler";
+// Every request, including reading its response body, is bounded: a stalled
+// connection can never block the next pass or a shutdown forever.
+const REQUEST_TIMEOUT_MS = 30 * 1000;
 // A diagnostic never carries a whole error page.
 const ERROR_BODY_LIMIT = 200;
 
@@ -17,10 +20,20 @@ function clip(text, limit) {
   return value.length > limit ? value.slice(0, Math.max(0, limit - 3)) + "..." : value;
 }
 
+// Remove the configured token from a diagnostic. Applied before truncation,
+// so a token near the truncation boundary can never survive as a fragment.
+function redact(text, token) {
+  const value = String(text === undefined || text === null ? "" : text);
+  const secret = String(token || "");
+  if (!secret) return value;
+  return value.split(secret).join("<redacted>");
+}
+
 // The useful part of an error body: the GitHub JSON `message` when present,
-// otherwise a bounded, whitespace-collapsed rendering of the raw body.
-function errorSnippet(body) {
-  const text = String(body || "").replace(/\s+/g, " ").trim();
+// otherwise a bounded, whitespace-collapsed rendering of the raw body. The
+// token is redacted first: a server may echo it in the body.
+function errorSnippet(body, token) {
+  const text = redact(String(body || "").replace(/\s+/g, " ").trim(), token);
   if (!text) return "";
   try {
     const parsed = JSON.parse(text);
@@ -38,6 +51,7 @@ function errorSnippet(body) {
  * @param {string} options.token GitHub token; sent only in the request header
  * @param {Function} [options.fetch] fetch implementation (tests inject one)
  * @param {string} [options.baseUrl] API base URL (tests use a local server)
+ * @param {number} [options.timeoutMs] request timeout (tests shorten it)
  * @returns {{getAuthenticatedUser: Function, listInvitations: Function,
  *            acceptInvitation: Function}}
  */
@@ -46,50 +60,69 @@ function createClient(options) {
   const token = String(opts.token || "");
   const fetchImpl = opts.fetch || fetch;
   const baseUrl = String(opts.baseUrl || API_BASE_URL).replace(/\/+$/, "");
+  const timeoutMs =
+    Number.isFinite(opts.timeoutMs) && opts.timeoutMs > 0 ? opts.timeoutMs : REQUEST_TIMEOUT_MS;
 
-  // One request. Never includes the token in a thrown message.
+  // One request. The timeout covers the headers and the response body; every
+  // diagnostic is redacted of the token before it is truncated.
   async function request(method, path, query) {
     const url = new URL(baseUrl + path);
     for (const [key, value] of Object.entries(query || {})) {
       url.searchParams.set(key, String(value));
     }
-    let response;
+    const label = method + " " + path;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const timeoutError = () => new Error(label + " timed out after " + timeoutMs + "ms");
     try {
-      response = await fetchImpl(url, {
-        method,
-        headers: {
-          Accept: "application/vnd.github+json",
-          Authorization: "Bearer " + token,
-          "User-Agent": USER_AGENT,
-          "X-GitHub-Api-Version": API_VERSION
-        }
-      });
-    } catch (err) {
-      // A network failure has no response; its message never contains the
-      // authorization header.
-      const message = err && err.message ? err.message : String(err);
-      throw new Error(method + " " + path + " failed: " + clip(message, ERROR_BODY_LIMIT));
-    }
-    if (!response.ok) {
-      let body = "";
+      let response;
       try {
-        body = await response.text();
+        response = await fetchImpl(url, {
+          method,
+          signal: controller.signal,
+          headers: {
+            Accept: "application/vnd.github+json",
+            Authorization: "Bearer " + token,
+            "User-Agent": USER_AGENT,
+            "X-GitHub-Api-Version": API_VERSION
+          }
+        });
       } catch (err) {
-        body = "";
+        if (controller.signal.aborted) throw timeoutError();
+        const message = redact(err && err.message ? err.message : String(err), token);
+        throw new Error(label + " failed: " + clip(message, ERROR_BODY_LIMIT));
       }
-      const snippet = errorSnippet(body);
-      throw new Error(
-        "GitHub API " + method + " " + path + " returned " + response.status + (snippet ? ": " + snippet : "")
-      );
-    }
-    // 204 No Content (the invitation acceptance) has no body.
-    if (response.status === 204) return null;
-    const text = await response.text();
-    if (!text) return null;
-    try {
-      return JSON.parse(text);
-    } catch (err) {
-      return text;
+      if (!response.ok) {
+        let body = "";
+        try {
+          body = await response.text();
+        } catch (err) {
+          if (controller.signal.aborted) throw timeoutError();
+          body = "";
+        }
+        const snippet = errorSnippet(body, token);
+        throw new Error(
+          "GitHub API " + label + " returned " + response.status + (snippet ? ": " + snippet : "")
+        );
+      }
+      // 204 No Content (the invitation acceptance) has no body.
+      if (response.status === 204) return null;
+      let text;
+      try {
+        text = await response.text();
+      } catch (err) {
+        if (controller.signal.aborted) throw timeoutError();
+        const message = redact(err && err.message ? err.message : String(err), token);
+        throw new Error(label + " failed while reading the response: " + clip(message, ERROR_BODY_LIMIT));
+      }
+      if (!text) return null;
+      try {
+        return JSON.parse(text);
+      } catch (err) {
+        return text;
+      }
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -98,7 +131,8 @@ function createClient(options) {
   async function getAuthenticatedUser() {
     const user = await request("GET", "/user");
     if (!user || typeof user !== "object" || typeof user.login !== "string" || !user.login) {
-      throw new Error("unexpected /user response: " + clip(JSON.stringify(user), ERROR_BODY_LIMIT));
+      const rendered = redact(JSON.stringify(user), token);
+      throw new Error("unexpected /user response: " + clip(rendered, ERROR_BODY_LIMIT));
     }
     return user;
   }
@@ -117,4 +151,4 @@ function createClient(options) {
   return { getAuthenticatedUser, listInvitations, acceptInvitation };
 }
 
-module.exports = { createClient, API_BASE_URL };
+module.exports = { createClient, API_BASE_URL, redact };

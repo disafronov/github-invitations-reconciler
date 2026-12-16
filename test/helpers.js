@@ -49,7 +49,9 @@ function fakeGitHub(options) {
     if (url.pathname === "/user/repository_invitations" && method === "GET") {
       if (opts.listError) throw new Error(opts.listError);
       if (opts.listStatus) return jsonResponse({ message: "listing failed" }, opts.listStatus);
-      if (opts.listOddShape) return jsonResponse({ unexpected: true });
+      if (opts.listOddShape) {
+        return jsonResponse(opts.listOddShape === true ? { unexpected: true } : opts.listOddShape);
+      }
       const pages = opts.invitations || [];
       const page = Number(url.searchParams.get("page") || 1);
       const items =

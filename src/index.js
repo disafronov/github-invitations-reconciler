@@ -1,7 +1,7 @@
 "use strict";
 
 const { loadConfig } = require("./config");
-const { createClient } = require("./github");
+const { createClient, redact } = require("./github");
 const { createReconciler } = require("./reconcile");
 const { createService } = require("./service");
 
@@ -19,7 +19,9 @@ function main() {
     client,
     login: config.login,
     allowedLogins: config.allowedLogins,
-    log: console
+    log: console,
+    // Every diagnostic derived from a response is stripped of the token.
+    redact: (text) => redact(text, config.token)
   });
   const service = createService({
     pass: () => reconciler.pass(),

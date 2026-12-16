@@ -8,6 +8,7 @@ const http = require("node:http");
 const test = require("node:test");
 
 const { createClient } = require("../src/github");
+const { jsonResponse } = require("./helpers");
 
 // Run a handler-backed HTTP server and hand its base URL to the test body.
 async function withServer(handler, run) {
@@ -30,6 +31,8 @@ async function withServer(handler, run) {
   try {
     return await run("http://127.0.0.1:" + port, requests);
   } finally {
+    // An aborted request may leave a socket behind; do not let the test hang.
+    server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));
   }
 }
@@ -99,6 +102,95 @@ test("a non-JSON error body is bounded in the diagnostic", async () => {
       await assert.rejects(client.listInvitations(1, 100), (err) => {
         assert.match(err.message, /502/);
         assert.ok(err.message.length < 300);
+        return true;
+      });
+    }
+  );
+});
+
+test("a request that never answers times out", async () => {
+  await withServer(
+    () => {
+      // Never respond.
+    },
+    async (baseUrl) => {
+      const client = createClient({ token: "t0ken", baseUrl, timeoutMs: 50 });
+      await assert.rejects(client.listInvitations(1, 100), /timed out after 50ms/);
+    }
+  );
+});
+
+test("a stalled response body times out too", async () => {
+  await withServer(
+    (request, response) => {
+      response.writeHead(200, { "Content-Type": "application/json" });
+      // Headers and a partial body, then nothing: the body read must be
+      // covered by the same timeout as the request.
+      response.write("[");
+    },
+    async (baseUrl) => {
+      const client = createClient({ token: "t0ken", baseUrl, timeoutMs: 50 });
+      await assert.rejects(client.listInvitations(1, 100), /timed out after 50ms/);
+    }
+  );
+});
+
+test("a token echoed in an error response is redacted", async () => {
+  await withServer(
+    (request, response) => {
+      response.writeHead(401, { "Content-Type": "application/json" });
+      response.end(JSON.stringify({ message: "Bad credentials for t0ken" }));
+    },
+    async (baseUrl) => {
+      const client = createClient({ token: "t0ken", baseUrl });
+      await assert.rejects(client.getAuthenticatedUser(), (err) => {
+        assert.ok(!err.message.includes("t0ken"));
+        assert.match(err.message, /<redacted>/);
+        return true;
+      });
+    }
+  );
+});
+
+test("a token echoed by a transport error is redacted", async () => {
+  const client = createClient({
+    token: "t0ken",
+    fetch: async () => {
+      throw new Error("connect failed for Bearer t0ken");
+    }
+  });
+  await assert.rejects(client.listInvitations(1, 100), (err) => {
+    assert.ok(!err.message.includes("t0ken"));
+    assert.match(err.message, /<redacted>/);
+    return true;
+  });
+});
+
+test("a token echoed in an unexpected /user response is redacted", async () => {
+  const client = createClient({
+    token: "t0ken",
+    fetch: async () => jsonResponse({ login: 42, echo: "t0ken" })
+  });
+  await assert.rejects(client.getAuthenticatedUser(), (err) => {
+    assert.ok(!err.message.includes("t0ken"));
+    assert.match(err.message, /<redacted>/);
+    return true;
+  });
+});
+
+test("redaction happens before truncation", async () => {
+  // The token straddles the 200-character diagnostic limit: truncating first
+  // would leave the fragment "t0k" behind.
+  await withServer(
+    (request, response) => {
+      response.writeHead(500);
+      response.end("x".repeat(195) + "t0ken" + "y".repeat(50));
+    },
+    async (baseUrl) => {
+      const client = createClient({ token: "t0ken", baseUrl });
+      await assert.rejects(client.listInvitations(1, 100), (err) => {
+        assert.ok(!err.message.includes("t0k"), err.message);
+        assert.ok(!err.message.includes("t0ken"), err.message);
         return true;
       });
     }

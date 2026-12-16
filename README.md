@@ -41,6 +41,9 @@ Limits and retries:
   it remains listed.
 - A successful `PATCH` answers `204 No Content`; that is a success. Any non-2xx
   status is an error, and an error is never read as an empty list.
+- Every HTTP request has a bounded timeout (30 seconds, an internal constant)
+  that covers the response body as well as the headers. A stalled request
+  fails the pass instead of blocking later passes or shutdown.
 
 ## Configuration
 
@@ -140,7 +143,8 @@ promoted to stable without maintainer approval.
 
 - The token is used only in the request header and never appears in logs,
   error messages or tracked state.
-- Diagnostics are bounded and carry only the HTTP status and the GitHub error
-  message.
+- Diagnostics are bounded, and the configured token is redacted from every
+  message derived from an HTTP response or a transport error before it is
+  truncated.
 - Only invitations whose inviter or repository owner is explicitly trusted are
   accepted; everything else is left for a human.
