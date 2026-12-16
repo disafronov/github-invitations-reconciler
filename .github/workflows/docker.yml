@@ -43,6 +43,17 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.ref }}
 
+      # The test suite gates image publication: a failing test fails this job
+      # before anything is built or pushed.
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          # The same major as the runtime image (Dockerfile).
+          node-version: 26
+
+      - name: Run the test suite
+        run: make test
+
       # Workaround: https://github.com/docker/build-push-action/issues/461
       - name: Setup Docker buildx
         uses: docker/setup-buildx-action@v4
