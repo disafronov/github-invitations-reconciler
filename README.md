@@ -93,11 +93,11 @@ changed:
 
 ## Provenance
 
-Extracted from `opencode-reconciler` revision
-`ac5c344c03ae2c83fb2a540d1d6157f6344b0887`, file `poller/github/code.js`
-(blob `f26510253bdfe40f97cb90408ad77e47e8831970`), and its invitation tests in
-`test/poller.test.js` and `poller-harness.js`. The source repositories are not
-modified by this extraction.
+Extracted from `opencode-reconciler` `main` revision
+`d491173650c29630604dd858581c392769d27a70`, file `poller/github/code.js`
+(blob `168946a29bdbe2bb5fa12abee972c8cb33f58866`), and its invitation tests in
+`test/poller.test.js`. The source repositories are not modified by this
+extraction.
 
 ## Development
 

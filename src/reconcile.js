@@ -1,9 +1,9 @@
 "use strict";
 
 // Invitation reconciliation extracted from opencode-reconciler
-// poller/github/code.js (repository revision
-// ac5c344c03ae2c83fb2a540d1d6157f6344b0887, file blob
-// f26510253bdfe40f97cb90408ad77e47e8831970). The acceptance policy, state
+// poller/github/code.js (main revision
+// d491173650c29630604dd858581c392769d27a70, file blob
+// 168946a29bdbe2bb5fa12abee972c8cb33f58866). The acceptance policy, state
 // shapes, ordering, deduplication, limits and backoff are preserved; the
 // MCP/OpenCode plumbing and its run budget are not part of this service.
 //
