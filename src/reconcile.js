@@ -38,24 +38,24 @@ function messageOf(err) {
 }
 
 // A short bounded rendering for error messages (never the whole body).
-function describe(value) {
+function describe(value, redactText) {
   let text;
   try {
     text = typeof value === "string" ? value : JSON.stringify(value);
   } catch (err) {
     text = String(value);
   }
-  text = String(text === undefined ? "" : text).replace(/\s+/g, " ").trim();
+  text = redactText(String(text === undefined ? "" : text)).replace(/\s+/g, " ").trim();
   return text.length > 200 ? text.slice(0, 197) + "..." : text;
 }
 
 // The invitation listing is the GitHub JSON array. The `{ items: [...] }`
 // envelope is still accepted, as the MCP adapter could produce it. Any other
 // shape is an error, not an empty list.
-function invitationItems(value) {
+function invitationItems(value, redactText = String) {
   if (Array.isArray(value)) return value;
   if (value && Array.isArray(value.items)) return value.items;
-  throw new Error("unexpected invitation response: " + describe(value));
+  throw new Error("unexpected invitation response: " + describe(value, redactText));
 }
 
 // Case-insensitive membership; empty logins never match.
@@ -133,7 +133,7 @@ function createReconciler(options) {
     let listed = [];
     try {
       for (let page = 1; page <= MAX_INVITATION_PAGES; page += 1) {
-        const pageItems = invitationItems(await client.listInvitations(page, INVITATION_PAGE_SIZE));
+        const pageItems = invitationItems(await client.listInvitations(page, INVITATION_PAGE_SIZE), redactText);
         listed.push(...pageItems);
         // A short page is the last one.
         if (pageItems.length < INVITATION_PAGE_SIZE) break;

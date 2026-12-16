@@ -341,3 +341,16 @@ test("the invitation payload accepts the array and the items envelope", () => {
   assert.deepEqual(invitationItems({ items: [{ id: 2 }] }), [{ id: 2 }]);
   assert.throws(() => invitationItems({ unexpected: true }), /unexpected invitation response/);
 });
+
+test("an unexpected listing redacts a token before truncating its diagnostic", async () => {
+  const token = "secret-token-value";
+  const s = setup({
+    token,
+    listOddShape: { unexpected: "x".repeat(178) + token + "y".repeat(50) },
+    redact: (text) => redact(text, token)
+  });
+  const result = await s.reconciler.pass();
+  assert.match(result.invitationsError, /unexpected invitation response/);
+  assert.ok(!result.invitationsError.includes("secret"), result.invitationsError);
+  for (const entry of s.logs) assert.ok(!entry.message.includes("secret"), entry.message);
+});
